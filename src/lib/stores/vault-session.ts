@@ -31,11 +31,12 @@ let activeEmail: string | null = null;
 let membershipUnsubscribe: (() => void) | undefined;
 
 function updateFromMembership(result: VaultMembershipResult): void {
-	const [vault] = result.vaults;
+	const [summary] = result.vaults;
+	const vault = summary ? { ...summary, fromCache: result.fromCache } : null;
 
 	vaultSession.set({
 		status: vault ? 'ready' : 'no-vault',
-		vault: vault ?? null,
+		vault,
 		vaultCount: result.vaults.length,
 		fromCache: result.fromCache,
 		error: null

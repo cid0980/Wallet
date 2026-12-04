@@ -55,6 +55,8 @@ type Scenario = {
 	expect?: string;
 	/** Every text fragment that must appear in the rendered page. */
 	expectAll?: string[];
+	/** Text that must not appear in the rendered page. */
+	notExpect?: string;
 	/** Semantic markup must survive the refactor, not just the visible text. */
 	expectMarkup?: string[];
 };
@@ -230,14 +232,14 @@ const scenarios: Scenario[] = [
 			'₹7,900',
 			'₹1,400',
 			'₹6,500',
-			'Balance-only reconciliation affects individual balances only',
 			'Balance-only reconciliation · Partner Two → Cid Partner',
 			'not income or expense',
 			'Not a cash transfer',
 			'Reconciled to cash held',
 			'₹6,630'
 		],
-		expectMarkup: ['data-history-kind="balance-reconciliation"']
+		expectMarkup: ['data-history-kind="balance-reconciliation"'],
+		notExpect: 'Balance-only reconciliation affects individual balances only'
 	},
 
 	{ name: 'empty workspace invites the first payment', auth: { status: 'signed-in', user, email: user.email, error: null }, session: { status: 'ready', vault }, data: readyData, expect: 'Nothing recorded yet' },
@@ -342,6 +344,12 @@ for (const scenario of scenarios) {
 		if (missingText.length > 0) {
 			failures.push(`${scenario.name}: missing expected text ${missingText.join(', ')}`);
 			lines.push(`WRONG !! | ${scenario.name} | ${missingText.join(', ')}`);
+			continue;
+		}
+
+		if (scenario.notExpect && text.includes(scenario.notExpect)) {
+			failures.push(`${scenario.name}: unexpectedly rendered text "${scenario.notExpect}"`);
+			lines.push(`WRONG !! | ${scenario.name} | unexpectedly rendered ${scenario.notExpect}`);
 			continue;
 		}
 

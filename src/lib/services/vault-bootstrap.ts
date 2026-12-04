@@ -205,7 +205,9 @@ export function subscribeToVaultMembership(
 		const merged = new Map<string, VaultSummary>([...aVaults, ...bVaults]);
 		onResult({
 			vaults: [...merged.values()],
-			fromCache: aFromCache && bFromCache
+			// A session is fully server-confirmed only after both membership
+			// queries have reported a server snapshot.
+			fromCache: aFromCache || bFromCache
 		});
 	};
 

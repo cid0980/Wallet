@@ -60,13 +60,18 @@ function updateFromSnapshot(snapshot: VaultDataSnapshot): void {
 }
 
 export function observeVaultData(vaultId: string, force = false): void {
-	if (!force && activeVaultId === vaultId) {
+	const sameVault = activeVaultId === vaultId;
+	if (!force && sameVault) {
 		return;
 	}
 
 	dataUnsubscribe?.();
 	activeVaultId = vaultId;
-	vaultData.set({ ...initialState, status: 'loading' });
+	// Keep showing the current live snapshot while a foreground/reconnect
+	// refresh reattaches. A vault switch still starts from a clean loading state.
+	if (!sameVault) {
+		vaultData.set({ ...initialState, status: 'loading' });
+	}
 	dataUnsubscribe = subscribeToVaultData(
 		vaultId,
 		(snapshot) => updateFromSnapshot(snapshot),

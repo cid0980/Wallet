@@ -188,7 +188,7 @@
 	$: shownClients = clientFilter === 'all' ? $vaultData.clients : activeClients;
 	$: balance = netPaise(vault.totals);
 	$: isSyncing = vault.pendingWrites || $vaultData.pendingWrites;
-	$: isOffline = vault.fromCache && $vaultData.fromCache;
+	$: isOffline = vault.fromCache || $vaultData.fromCache;
 	$: ownPartner = (user.email?.toLowerCase() === vault.members.b.email.toLowerCase() ? 'b' : 'a') as PartnerKey;
 	$: ownName = ownPartner === 'a' ? vault.members.a.name : vault.members.b.name;
 	$: otherName = ownPartner === 'a' ? vault.members.b.name : vault.members.a.name;
@@ -1350,9 +1350,6 @@
 							</div>
 						{/each}
 					</dl>
-					{#if $vaultData.balanceReconciliations.length}
-						<p class="hero__note">Balance-only reconciliation affects individual balances only; no cash transaction was recorded, and total In and Out are unchanged.</p>
-					{/if}
 				</div>
 				<div class="hero__meter" role="img" aria-label={`${formatPaise(vault.totals.earned)} received, ${formatPaise(vault.totals.spent)} spent`}>
 					<span class="hero__meter-in" style={`width: ${vault.totals.earned + vault.totals.spent ? vault.totals.earned / (vault.totals.earned + vault.totals.spent) * 100 : 50}%`}></span>

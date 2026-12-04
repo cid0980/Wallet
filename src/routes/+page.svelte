@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { browser } from '$app/environment';
 	import { onMount } from 'svelte';
+	import { enableNetwork } from 'firebase/firestore';
 
 	import PwaUpdatePrompt from '$lib/components/app/PwaUpdatePrompt.svelte';
 	import SkeletonList from '$lib/components/ui/SkeletonList.svelte';
@@ -11,7 +12,8 @@
 	import {
 		FIRESTORE_RULES_FILE_URL,
 		authSettingsConsoleUrl,
-		firestoreRulesConsoleUrl
+		firestoreRulesConsoleUrl,
+		getFirebaseClient
 	} from '$lib/firebase/client';
 	import { inspectAccount, formatInspection } from '$lib/firebase/account';
 	import {
@@ -50,6 +52,7 @@
 	let accessCheckRunning = false;
 	let accessCheckSummary: string | null = null;
 	let accessCheckDetail: string | null = null;
+	let lastResumeSyncAt = 0;
 
 	const rulesConsoleUrl = firestoreRulesConsoleUrl();
 	const settingsConsoleUrl = authSettingsConsoleUrl();
@@ -111,10 +114,60 @@
 		}
 	}
 
+	/**
+	 * Firestore's live listeners normally reconnect themselves. Wake the SDK and
+	 * reattach the record listeners when an installed app returns online or to
+	 * the foreground, so the first visible snapshot is refreshed without a
+	 * manual Pull. The listeners remain live; this is event-driven, not polling.
+	 */
+	function resumeVaultSync(): void {
+		const vaultId = observedVaultId;
+		if (!browser || !navigator.onLine || !vaultId) {
+			return;
+		}
+
+		// pageshow, focus and visibilitychange can fire together on mobile.
+		const now = Date.now();
+		if (now - lastResumeSyncAt < 3_000) {
+			return;
+		}
+		lastResumeSyncAt = now;
+
+		try {
+			const { db } = getFirebaseClient();
+			void enableNetwork(db)
+				.then(() => {
+					if (navigator.onLine && observedVaultId === vaultId) {
+						startVaultData(vaultId, true);
+					}
+				})
+				.catch((error: unknown) => {
+					console.info('[vault:sync] Could not wake Firestore; its live listeners will retry.', error);
+				});
+		} catch (error) {
+			console.info('[vault:sync] Could not resume Firestore listeners.', error);
+		}
+	}
+
 	onMount(() => {
+		const handleOnline = () => resumeVaultSync();
+		const handleResume = () => {
+			if (document.visibilityState === 'visible') {
+				resumeVaultSync();
+			}
+		};
+
+		window.addEventListener('online', handleOnline);
+		window.addEventListener('focus', handleResume);
+		window.addEventListener('pageshow', handleResume);
+		document.addEventListener('visibilitychange', handleResume);
 		void startAuthObserver();
 
 		return () => {
+			window.removeEventListener('online', handleOnline);
+			window.removeEventListener('focus', handleResume);
+			window.removeEventListener('pageshow', handleResume);
+			document.removeEventListener('visibilitychange', handleResume);
 			clearVaultData();
 			clearVaultSession();
 			stopAuthObserver();

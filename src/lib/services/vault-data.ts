@@ -610,7 +610,11 @@ export function subscribeToVaultData(
 			expenses: [...expenseMap.values()],
 			mutations: [...mutationMap.values()],
 			balanceReconciliations: [...balanceReconciliationMap.values()],
-			fromCache: [...cacheStates.values()].every(Boolean),
+			// Keep the workspace marked as cache-backed until every collection has
+			// reached the server and stopped reporting fromCache. One live query
+			// must not make stale records from another query look fully synced.
+			fromCache:
+				cacheStates.size < 6 || [...cacheStates.values()].some(Boolean),
 			pendingWrites: [...pendingStates.values()].some(Boolean)
 		});
 	};
