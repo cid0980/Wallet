@@ -7,6 +7,26 @@ export interface PartnerShares {
 	b: number;
 }
 
+/** A balance-only reconciliation; it moves attribution between partners without changing total cash flow. */
+export interface BalanceReconciliation {
+	id: string;
+	fromPartner: PartnerKey;
+	toPartner: PartnerKey;
+	amountPaise: number;
+	occurredOn: string;
+	note: string;
+	createdAt: Date | null;
+	createdBy: string;
+}
+
+export interface BalanceReconciliationInput {
+	fromPartner: PartnerKey;
+	toPartner: PartnerKey;
+	amountPaise: number;
+	occurredOn: string;
+	note: string;
+}
+
 /** Starter list of spending tags; the vault keeps its own editable copy. */
 export const defaultSpendingTags = [
 	'Advertising',
@@ -205,6 +225,7 @@ export interface VaultDataSnapshot {
 	payments: PaymentRecord[];
 	expenses: ExpenseRecord[];
 	mutations: VaultMutation[];
+	balanceReconciliations: BalanceReconciliation[];
 	fromCache: boolean;
 	pendingWrites: boolean;
 }

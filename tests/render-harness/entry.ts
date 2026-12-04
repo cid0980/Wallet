@@ -40,6 +40,7 @@ const readyData = {
 	payments: [],
 	expenses: [],
 	mutations: [],
+	balanceReconciliations: [],
 	fromCache: false,
 	pendingWrites: false,
 	error: null
@@ -166,6 +167,7 @@ const busyData = {
 			createdAt: new Date()
 		}
 	],
+	balanceReconciliations: [],
 	fromCache: false,
 	pendingWrites: false,
 	error: null
@@ -195,6 +197,47 @@ const scenarios: Scenario[] = [
 			'role="progressbar"',
 			'aria-labelledby="home-partner-balances-title"'
 		]
+	},
+	{
+		name: 'balance reconciliation changes only the partner split',
+		auth: { status: 'signed-in', user, email: user.email, error: null },
+		session: {
+			status: 'ready',
+			vault: {
+				...vault,
+				totals: {
+					earned: 13_703_100,
+					spent: 12_913_100,
+					a: { received: 8_653_100, spent: 9_176_100 },
+					b: { received: 5_050_000, spent: 3_737_000 }
+				}
+			}
+		},
+		data: {
+			...readyData,
+			balanceReconciliations: [{
+				id: 'reconciliation-1',
+				fromPartner: 'b',
+				toPartner: 'a',
+				amountPaise: 663_000,
+				occurredOn: '2026-11-30',
+				note: 'Reconciled to cash held',
+				createdAt: new Date(),
+				createdBy: 'cid@example.com'
+			}]
+		},
+		expectAll: [
+			'₹7,900',
+			'₹1,400',
+			'₹6,500',
+			'Balance-only reconciliation affects individual balances only',
+			'Balance-only reconciliation · Partner Two → Cid Partner',
+			'not income or expense',
+			'Not a cash transfer',
+			'Reconciled to cash held',
+			'₹6,630'
+		],
+		expectMarkup: ['data-history-kind="balance-reconciliation"']
 	},
 
 	{ name: 'empty workspace invites the first payment', auth: { status: 'signed-in', user, email: user.email, error: null }, session: { status: 'ready', vault }, data: readyData, expect: 'Nothing recorded yet' },

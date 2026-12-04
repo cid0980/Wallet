@@ -7,7 +7,8 @@ service cloud.firestore {
     //   1. payment or expense record
     //   2. immutable mutation/audit record
     //   3. vault aggregate totals
-    // getAfter()/existsAfter() make the three writes inseparable.
+    // getAfter()/existsAfter() make the three writes inseparable. Balance-only
+    // reconciliations are a separate append-only collection and never touch In/Out.
 
     // Vault is private to the two members named in its member list. Membership
     // is what grants access, but the member email alone is not proof of
@@ -274,6 +275,29 @@ service cloud.firestore {
         && isValidNonEmptyText(expense.createdBy, 320)
         && isValidNonEmptyText(expense.updatedBy, 320)
         && isValidNonEmptyText(expense.lastMutationId, 160);
+    }
+
+    // A balance reconciliation only reattributes an already-existing partner balance.
+    // It is append-only and deliberately does not touch the vault's In/Out totals.
+    function isValidBalanceReconciliation(adjustment) {
+      return adjustment is map
+        && adjustment.keys().hasAll([
+          'fromPartner', 'toPartner', 'amountPaise', 'occurredOn', 'note', 'createdAt', 'createdBy'
+        ])
+        && adjustment.keys().hasOnly([
+          'fromPartner', 'toPartner', 'amountPaise', 'occurredOn', 'note', 'createdAt', 'createdBy'
+        ])
+        && (adjustment.fromPartner == 'a' || adjustment.fromPartner == 'b')
+        && (adjustment.toPartner == 'a' || adjustment.toPartner == 'b')
+        && adjustment.fromPartner != adjustment.toPartner
+        && adjustment.amountPaise is int
+        && adjustment.amountPaise > 0
+        && adjustment.amountPaise <= 9000000000000000
+        && isValidDateKey(adjustment.occurredOn)
+        && isValidNonEmptyText(adjustment.note, 1000)
+        && adjustment.createdAt is timestamp
+        && adjustment.createdAt == request.time
+        && adjustment.createdBy == authEmail();
     }
 
     function isValidDelta(delta) {
@@ -724,6 +748,18 @@ service cloud.firestore {
         && isValidMutation(request.resource.data, mutationId)
         && getAfter(/databases/$(database)/documents/vaults/$(vaultId)).data.lastMutationId == mutationId
         && mutationIsConsistent(vaultId, request.resource.data);
+
+      allow update, delete: if false;
+    }
+
+    match /vaults/{vaultId}/balanceReconciliations/{adjustmentId} {
+      allow get, list: if isVaultMember(vaultId);
+
+      // Reconciliations are auditable and cannot be rewritten or deleted.
+      // They move partner attribution only; no payment/expense total is changed.
+      allow create: if isVaultMember(vaultId)
+        && !exists(/databases/$(database)/documents/vaults/$(vaultId)/balanceReconciliations/$(adjustmentId))
+        && isValidBalanceReconciliation(request.resource.data);
 
       allow update, delete: if false;
     }

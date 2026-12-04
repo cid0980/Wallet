@@ -17,7 +17,7 @@ for (const name of ['window', 'document', 'navigator', 'Element', 'HTMLElement',
 
 const { start } = await import('./out/entry.js');
 const root = document.getElementById('test');
-const { tick, stop, workspaceRoot: workspace, getCreatedExpenses } = start(root);
+const { tick, stop, workspaceRoot: workspace, getCreatedExpenses, getCreatedBalanceReconciliations } = start(root);
 await tick();
 
 const group = (name) => root.querySelector(`[aria-label="${name}"]`);
@@ -122,6 +122,54 @@ assert.ok(
 	'saved split expense names both partners and shows their contributions'
 );
 
+// Balance-only reconciliation is a separate append-only Settings action.
+workspace.querySelector('[aria-label="Open settings for Test Vault"]').click();
+await tick();
+const reconciliationFrom = workspace.querySelector('[aria-label="Move balance from"]');
+assert.ok(reconciliationFrom, 'Settings includes the balance-only reconciliation form');
+[...reconciliationFrom.querySelectorAll('button')]
+	.find((button) => button.textContent.includes('Partner Two'))
+	.click();
+await tick();
+
+setInput(workspace.querySelector('[aria-label="Amount to reconcile in rupees"]'), '6630');
+const reconciliationDate = workspace.querySelector('input[type="date"]');
+setInput(reconciliationDate, '2026-11-30');
+reconciliationDate.dispatchEvent(new dom.window.Event('change', { bubbles: true }));
+const reconciliationNote = workspace.querySelector('textarea[placeholder="Why the existing balances need reconciling"]');
+setInput(reconciliationNote, 'Balance-only correction to cash held; not a cash transaction.');
+await tick();
+const saveReconciliation = [...workspace.querySelectorAll('button[type="submit"]')]
+	.find((button) => button.textContent.includes('Save balance reconciliation'));
+assert.ok(saveReconciliation && !saveReconciliation.disabled, 'a valid reconciliation can be saved');
+saveReconciliation.click();
+await new Promise((resolve) => setTimeout(resolve, 0));
+await tick();
+
+const [createdReconciliation] = getCreatedBalanceReconciliations();
+assert.deepEqual(createdReconciliation, {
+	fromPartner: 'b',
+	toPartner: 'a',
+	amountPaise: 663_000,
+	occurredOn: '2026-11-30',
+	note: 'Balance-only correction to cash held; not a cash transaction.'
+});
+assert.ok(workspace.textContent.includes('total In and Out did not change.'));
+assert.ok(workspace.textContent.includes('Partner Two → Cid Partner'));
+
+const historyTab = [...workspace.querySelectorAll('[aria-label="More sections"] button')]
+	.find((button) => button.textContent.trim() === 'History');
+assert.ok(historyTab, 'Settings shares the History section');
+historyTab.click();
+await tick();
+const reconciliationHistoryRow = workspace.querySelector('[data-history-kind="balance-reconciliation"]');
+assert.ok(reconciliationHistoryRow, 'the reconciliation appears in the main audit history');
+assert.match(reconciliationHistoryRow.textContent, /Balance-only reconciliation/);
+assert.match(reconciliationHistoryRow.textContent, /Not a cash transfer/);
+assert.match(reconciliationHistoryRow.textContent, /not income or expense/);
+assert.match(reconciliationHistoryRow.textContent, /₹6,630/);
+assert.match(reconciliationHistoryRow.textContent, /not a cash transaction/);
+
 await stop();
 dom.window.close();
-console.log('Interactions: new tags select in one click; projects follow the client; Both expenses sum both contributions.');
+console.log('Interactions: tags select in one click; projects follow the client; split expenses sum correctly; balance-only reconciliations save and appear as non-cash history.');

@@ -4,6 +4,7 @@
  * unchanged without Firebase.
  */
 import type {
+	BalanceReconciliationInput,
 	ClientInput,
 	ClientRecord,
 	ExpenseInput,
@@ -32,6 +33,7 @@ export function subscribeToVaultData(
 			payments: mock.state.payments,
 			expenses: mock.state.expenses,
 			mutations: mock.state.mutations,
+			balanceReconciliations: mock.state.balanceReconciliations,
 			fromCache: false,
 			pendingWrites: false
 		});
@@ -42,6 +44,14 @@ export function subscribeToVaultData(
 
 export function vaultDataErrorMessage(error: unknown): string {
 	return error instanceof Error ? error.message : 'The demo data layer failed.';
+}
+
+export async function createBalanceReconciliation(
+	_vaultId: string,
+	input: BalanceReconciliationInput,
+	actorEmail: string
+): Promise<void> {
+	mock.balanceReconciliationCreate(input, actorEmail);
 }
 
 export async function createClient(_vaultId: string, input: ClientInput, actorEmail: string): Promise<void> {

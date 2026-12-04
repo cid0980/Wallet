@@ -211,6 +211,9 @@ export function subscribeToVaultMembership(
 
 	const unsubscribeA = onSnapshot(
 		query(vaults, where('members.a.email', '==', email)),
+		// Include metadata-only events so an unchanged cached vault can still
+		// transition from "Offline" to the server-confirmed state.
+		{ includeMetadataChanges: true },
 		(snapshot) => {
 			aVaults.clear();
 			for (const documentSnapshot of snapshot.docs) {
@@ -224,6 +227,7 @@ export function subscribeToVaultMembership(
 
 	const unsubscribeB = onSnapshot(
 		query(vaults, where('members.b.email', '==', email)),
+		{ includeMetadataChanges: true },
 		(snapshot) => {
 			bVaults.clear();
 			for (const documentSnapshot of snapshot.docs) {

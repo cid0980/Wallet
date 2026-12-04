@@ -20,6 +20,8 @@ import {
 
 import { getFirebaseClient } from '$lib/firebase/client';
 import type {
+	BalanceReconciliation,
+	BalanceReconciliationInput,
 	ClientInput,
 	ClientRecord,
 	ExpenseInput,
@@ -544,6 +546,20 @@ export function toExpenseRecord(snapshot: QueryDocumentSnapshot<DocumentData>): 
 	};
 }
 
+export function toBalanceReconciliation(snapshot: QueryDocumentSnapshot<DocumentData>): BalanceReconciliation {
+	const data = snapshot.data();
+	return {
+		id: snapshot.id,
+		fromPartner: asPartner(data.fromPartner),
+		toPartner: asPartner(data.toPartner),
+		amountPaise: asPaise(data.amountPaise),
+		occurredOn: asString(data.occurredOn),
+		note: asString(data.note),
+		createdAt: asDate(data.createdAt),
+		createdBy: asString(data.createdBy)
+	};
+}
+
 function toMutationDelta(value: unknown): MutationDelta {
 	const delta = value as Partial<MutationDelta> | undefined;
 	return {
@@ -582,6 +598,7 @@ export function subscribeToVaultData(
 	const paymentMap = new Map<string, PaymentRecord>();
 	const expenseMap = new Map<string, ExpenseRecord>();
 	const mutationMap = new Map<string, VaultMutation>();
+	const balanceReconciliationMap = new Map<string, BalanceReconciliation>();
 	const cacheStates = new Map<string, boolean>();
 	const pendingStates = new Map<string, boolean>();
 
@@ -592,6 +609,7 @@ export function subscribeToVaultData(
 			payments: [...paymentMap.values()],
 			expenses: [...expenseMap.values()],
 			mutations: [...mutationMap.values()],
+			balanceReconciliations: [...balanceReconciliationMap.values()],
 			fromCache: [...cacheStates.values()].every(Boolean),
 			pendingWrites: [...pendingStates.values()].some(Boolean)
 		});
@@ -605,6 +623,10 @@ export function subscribeToVaultData(
 	): Unsubscribe =>
 		onSnapshot(
 			queryRef,
+			// The sync badge is driven by snapshot metadata. Without this option,
+			// Firestore may suppress the cache-to-server transition when document
+			// data is unchanged, leaving the UI stuck on "Offline".
+			{ includeMetadataChanges: true },
 			(snapshot) => {
 				target.clear();
 				for (const documentSnapshot of snapshot.docs) {
@@ -647,6 +669,12 @@ export function subscribeToVaultData(
 			query(collection(db, 'vaults', vaultId, 'mutations'), orderBy('createdAt', 'desc')),
 			mutationMap,
 			toVaultMutation
+		),
+		attach(
+			'balanceReconciliations',
+			query(collection(db, 'vaults', vaultId, 'balanceReconciliations'), orderBy('occurredOn', 'desc')),
+			balanceReconciliationMap,
+			toBalanceReconciliation
 		)
 	];
 
@@ -929,6 +957,35 @@ export async function createExpense(vault: VaultSummary, input: ExpenseInput, ac
 	);
 	updateVaultTotals(batch, vault.id, mutationId, delta);
 	await batch.commit();
+}
+
+export async function createBalanceReconciliation(
+	vaultId: string,
+	input: BalanceReconciliationInput,
+	actorEmail: string
+): Promise<void> {
+	const { db } = getFirebaseClient();
+	const actor = assertActorEmail(actorEmail);
+	const fromPartner = assertPartner(input.fromPartner);
+	const toPartner = assertPartner(input.toPartner);
+	if (fromPartner === toPartner) {
+		throw new Error('Choose two different partners for a balance reconciliation.');
+	}
+
+	const amountPaise = assertPositivePaise(input.amountPaise);
+	const occurredOn = assertDate(input.occurredOn);
+	const note = assertText(input.note, 'a reconciliation note', MAX_TEXT_LENGTH, true);
+	const reconciliationRef = doc(collection(db, 'vaults', vaultId, 'balanceReconciliations'));
+
+	await setDoc(reconciliationRef, {
+		fromPartner,
+		toPartner,
+		amountPaise,
+		occurredOn,
+		note,
+		createdAt: serverTimestamp(),
+		createdBy: actor
+	});
 }
 
 export async function updateExpense(

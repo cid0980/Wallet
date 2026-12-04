@@ -11,6 +11,7 @@
 	import TagFilterBar from '$lib/components/ui/TagFilterBar.svelte';
 	import ToastMessage from '$lib/components/ui/Toast.svelte';
 	import {
+		createBalanceReconciliation,
 		createClient,
 		createExpense,
 		createPayment,
@@ -31,6 +32,7 @@
 	import { observeVaultData, vaultData } from '$lib/stores/vault-data';
 	import { resolvedTheme, setThemePref, themePref, type ThemePref } from '$lib/stores/theme';
 	import type {
+		BalanceReconciliation,
 		ClientRecord,
 		ExpensePartner,
 		ExpenseRecord,
@@ -55,6 +57,7 @@
 		projectPaymentStatus
 	} from '$lib/utils/project-payment-status';
 	import { projectIdForClient, projectsForClient } from '$lib/utils/project-picker';
+	import { partnerBalancesWithReconciliations } from '$lib/utils/partner-balance';
 	import {
 		buildTagVocabulary,
 		filterTaggedRecords,
@@ -91,6 +94,9 @@
 	type TagFilter = { tag: string | null; preset: RangePreset; from: string; to: string };
 	type Toast = { tone: 'ok' | 'error'; text: string };
 	type Confirmation = { title: string; message: string; confirmLabel: string; run: () => Promise<void> };
+	type HistoryEntry =
+		| { kind: 'transaction'; id: string; createdAt: Date | null; mutation: VaultMutation }
+		| { kind: 'balance-reconciliation'; id: string; createdAt: Date | null; reconciliation: BalanceReconciliation };
 
 	export let vault: VaultSummary;
 	export let user: User;
@@ -161,6 +167,10 @@
 	let partnerEditName = '';
 	let partnerEditEmail = '';
 	let partnerEditBusy = false;
+	let reconciliationFrom: PartnerKey = 'a';
+	let reconciliationAmount = '';
+	let reconciliationDate = todayDateKey();
+	let reconciliationNote = '';
 
 	let paymentProjectId = '';
 	let tagDraft = '';
@@ -184,6 +194,7 @@
 	$: otherName = ownPartner === 'a' ? vault.members.b.name : vault.members.a.name;
 	$: ownInitial = ownName.trim().slice(0, 1).toUpperCase() || '•';
 	$: otherInitial = otherName.trim().slice(0, 1).toUpperCase() || '•';
+	$: reconciledBalances = partnerBalancesWithReconciliations(vault.totals, $vaultData.balanceReconciliations);
 	$: partnerRows = [
 		{ key: 'a' as const, member: vault.members.a },
 		{ key: 'b' as const, member: vault.members.b }
@@ -192,12 +203,12 @@
 		{
 			key: 'a' as const,
 			member: vault.members.a,
-			balancePaise: vault.totals.a.received - vault.totals.a.spent
+			balancePaise: reconciledBalances.a
 		},
 		{
 			key: 'b' as const,
 			member: vault.members.b,
-			balancePaise: vault.totals.b.received - vault.totals.b.spent
+			balancePaise: reconciledBalances.b
 		}
 	];
 	$: ownFirst = ownName.trim().split(/\s+/)[0] || 'there';
@@ -392,6 +403,32 @@
 		}
 	}
 
+	function reconciliationLabel(reconciliation: BalanceReconciliation): string {
+		return `${partnerName(reconciliation.fromPartner)} → ${partnerName(reconciliation.toPartner)}`;
+	}
+
+	async function saveBalanceReconciliation(event: SubmitEvent): Promise<void> {
+		event.preventDefault();
+		const toPartner: PartnerKey = reconciliationFrom === 'a' ? 'b' : 'a';
+		await runAction(async () => {
+			await createBalanceReconciliation(
+				vault.id,
+				{
+					fromPartner: reconciliationFrom,
+					toPartner,
+					amountPaise: parseMoneyToPaise(reconciliationAmount),
+					occurredOn: reconciliationDate,
+					note: reconciliationNote
+				},
+				user.email ?? ''
+			);
+			say('Balance-only reconciliation saved. No cash transaction was recorded; total In and Out did not change.');
+			reconciliationAmount = '';
+			reconciliationNote = '';
+			reconciliationDate = todayDateKey();
+		});
+	}
+
 	function say(text: string, tone: Toast['tone'] = 'ok'): void {
 		toast = { text, tone };
 		clearTimeout(toastTimer);
@@ -467,7 +504,22 @@
 	let historyExpanded = false;
 
 	$: visibleTags = tagsExpanded ? vault.tags : vault.tags.slice(0, TAG_PREVIEW);
-	$: visibleMutations = historyExpanded ? $vaultData.mutations : $vaultData.mutations.slice(0, HISTORY_PREVIEW);
+	$: historyEntries = [
+		...$vaultData.mutations.map((mutation) => ({
+			kind: 'transaction' as const,
+			id: mutation.id,
+			createdAt: mutation.createdAt,
+			mutation
+		})),
+		...$vaultData.balanceReconciliations.map((reconciliation) => ({
+			kind: 'balance-reconciliation' as const,
+			id: reconciliation.id,
+			createdAt: reconciliation.createdAt,
+			reconciliation
+		}))
+	].sort((left, right) => (right.createdAt?.getTime() ?? 0) - (left.createdAt?.getTime() ?? 0));
+	$: latestHistory = historyEntries.slice(0, 5);
+	$: visibleHistory = historyExpanded ? historyEntries : historyEntries.slice(0, HISTORY_PREVIEW);
 
 	/** The mark opens the shared settings, so the bar carries one real action. */
 	function openVaultSettings(): void {
@@ -1298,6 +1350,9 @@
 							</div>
 						{/each}
 					</dl>
+					{#if $vaultData.balanceReconciliations.length}
+						<p class="hero__note">Balance-only reconciliation affects individual balances only; no cash transaction was recorded, and total In and Out are unchanged.</p>
+					{/if}
 				</div>
 				<div class="hero__meter" role="img" aria-label={`${formatPaise(vault.totals.earned)} received, ${formatPaise(vault.totals.spent)} spent`}>
 					<span class="hero__meter-in" style={`width: ${vault.totals.earned + vault.totals.spent ? vault.totals.earned / (vault.totals.earned + vault.totals.spent) * 100 : 50}%`}></span>
@@ -1408,27 +1463,39 @@
 					<div class="section__title">
 						<h2 class="h2">Latest changes</h2>
 					</div>
-					{#if $vaultData.mutations.length}
+					{#if historyEntries.length}
 						<button class="btn btn--quiet btn--sm" type="button" onclick={() => { switchTab('more'); morePanel = 'history'; }}>See all</button>
 					{/if}
 				</div>
 
-				{#if $vaultData.mutations.length}
+				{#if historyEntries.length}
 					<div class="list">
-						{#each $vaultData.mutations.slice(0, 5) as mutation (mutation.id)}
-							{@const change = mutationAmount(mutation)}
-							<article class="row row--flat">
-								<span class="row__icon" class:row__icon--out={change.direction === 'out'} aria-hidden="true">
-									<Icon name={mutationIcon(mutation)} size={19} />
-								</span>
-								<div class="row__body">
-									<p class="row__title">{summaryText(mutation.summary)}</p>
-									<p class="row__meta">{actorLabel(mutation.actorEmail)} · {formatDateTime(mutation.createdAt)}</p>
-								</div>
-								<span class="row__amount num" class:row__amount--in={change.direction === 'in'} class:row__amount--out={change.direction === 'out'}>
-									{change.direction === 'out' ? '−' : '+'}{formatPaise(change.amount)}
-								</span>
-							</article>
+						{#each latestHistory as entry (`${entry.kind}:${entry.id}`)}
+							{#if entry.kind === 'transaction'}
+								{@const change = mutationAmount(entry.mutation)}
+								<article class="row row--flat" data-history-kind="transaction">
+									<span class="row__icon" class:row__icon--out={change.direction === 'out'} aria-hidden="true">
+										<Icon name={mutationIcon(entry.mutation)} size={19} />
+									</span>
+									<div class="row__body">
+										<p class="row__title">{summaryText(entry.mutation.summary)}</p>
+										<p class="row__meta">{actorLabel(entry.mutation.actorEmail)} · {formatDateTime(entry.createdAt)}</p>
+									</div>
+									<span class="row__amount num" class:row__amount--in={change.direction === 'in'} class:row__amount--out={change.direction === 'out'}>
+										{change.direction === 'out' ? '−' : '+'}{formatPaise(change.amount)}
+									</span>
+								</article>
+							{:else}
+								<article class="row row--flat" data-history-kind="balance-reconciliation">
+									<span class="row__icon row__icon--muted" aria-hidden="true"><Icon name="refresh" size={19} /></span>
+									<div class="row__body">
+										<p class="row__title">Balance-only reconciliation · {reconciliationLabel(entry.reconciliation)}</p>
+										<p class="row__meta">Not a cash transfer · not income or expense · {formatDateKey(entry.reconciliation.occurredOn)} · recorded by {actorLabel(entry.reconciliation.createdBy)} at {formatDateTime(entry.createdAt)}</p>
+										<p class="row__meta">{entry.reconciliation.note}</p>
+									</div>
+									<span class="row__amount num">{formatPaise(entry.reconciliation.amountPaise)}</span>
+								</article>
+							{/if}
 						{/each}
 					</div>
 				{:else}
@@ -1803,26 +1870,38 @@
 
 			<section class="section">
 				{#if morePanel === 'history'}
-					{#if $vaultData.mutations.length}
+					{#if historyEntries.length}
 						<div class="list">
-							{#each visibleMutations as mutation (mutation.id)}
-								{@const change = mutationAmount(mutation)}
-								<article class="row row--flat">
-									<span class="row__icon" class:row__icon--out={change.direction === 'out'} aria-hidden="true">
-										<Icon name={mutationIcon(mutation)} size={19} />
-									</span>
-									<div class="row__body">
-										<p class="row__title">{summaryText(mutation.summary)}</p>
-										<p class="row__meta">{actorLabel(mutation.actorEmail)} · {formatDateTime(mutation.createdAt)}</p>
-									</div>
-									<span class="row__amount num" class:row__amount--in={change.direction === 'in'} class:row__amount--out={change.direction === 'out'}>
-										{change.direction === 'out' ? '−' : '+'}{formatPaise(change.amount)}
-									</span>
-								</article>
+							{#each visibleHistory as entry (`${entry.kind}:${entry.id}`)}
+								{#if entry.kind === 'transaction'}
+									{@const change = mutationAmount(entry.mutation)}
+									<article class="row row--flat" data-history-kind="transaction">
+										<span class="row__icon" class:row__icon--out={change.direction === 'out'} aria-hidden="true">
+											<Icon name={mutationIcon(entry.mutation)} size={19} />
+										</span>
+										<div class="row__body">
+											<p class="row__title">{summaryText(entry.mutation.summary)}</p>
+											<p class="row__meta">{actorLabel(entry.mutation.actorEmail)} · {formatDateTime(entry.createdAt)}</p>
+										</div>
+										<span class="row__amount num" class:row__amount--in={change.direction === 'in'} class:row__amount--out={change.direction === 'out'}>
+											{change.direction === 'out' ? '−' : '+'}{formatPaise(change.amount)}
+										</span>
+									</article>
+								{:else}
+									<article class="row row--flat" data-history-kind="balance-reconciliation">
+										<span class="row__icon row__icon--muted" aria-hidden="true"><Icon name="refresh" size={19} /></span>
+										<div class="row__body">
+											<p class="row__title">Balance-only reconciliation · {reconciliationLabel(entry.reconciliation)}</p>
+											<p class="row__meta">Not a cash transfer · not income or expense · {formatDateKey(entry.reconciliation.occurredOn)} · recorded by {actorLabel(entry.reconciliation.createdBy)} at {formatDateTime(entry.createdAt)}</p>
+											<p class="row__meta">{entry.reconciliation.note}</p>
+										</div>
+										<span class="row__amount num">{formatPaise(entry.reconciliation.amountPaise)}</span>
+									</article>
+								{/if}
 							{/each}
-							{#if $vaultData.mutations.length > HISTORY_PREVIEW}
+							{#if historyEntries.length > HISTORY_PREVIEW}
 								<button class="row row--more" type="button" onclick={() => (historyExpanded = !historyExpanded)}>
-									<span>{historyExpanded ? 'Show fewer' : `Show all ${$vaultData.mutations.length} changes`}</span>
+									<span>{historyExpanded ? 'Show fewer' : `Show all ${historyEntries.length} changes`}</span>
 									<span class="chev" class:is-open={historyExpanded}><Icon name="chevron-right" size={16} /></span>
 								</button>
 							{/if}
@@ -1937,6 +2016,56 @@
 								</form>
 							</div>
 							<p class="panel__meta group__hint">Removing a tag here doesn't change expenses already tagged with it.</p>
+						</section>
+
+						<section class="group">
+							<h3 class="group__title">Balance reconciliation</h3>
+							<p class="group__hint">Reattributes an existing ledger balance only. No cash transfer occurs, no income or expense is recorded, and the total stays unchanged.</p>
+							{#if $vaultData.balanceReconciliations.length}
+								<div class="panel">
+									{#each $vaultData.balanceReconciliations as reconciliation (reconciliation.id)}
+										<div class="panel__row">
+											<div class="panel__body">
+												<p class="panel__value">{formatPaise(reconciliation.amountPaise)} · {reconciliationLabel(reconciliation)}</p>
+												<p class="panel__meta">Effective {formatDateKey(reconciliation.occurredOn)} · recorded by {actorLabel(reconciliation.createdBy)} at {formatDateTime(reconciliation.createdAt)} · {reconciliation.note}</p>
+											</div>
+										</div>
+									{/each}
+								</div>
+							{:else}
+								<p class="panel__meta group__hint">No reconciliation entries yet.</p>
+							{/if}
+							<form class="form" onsubmit={(event) => void saveBalanceReconciliation(event)}>
+								<div class="field">
+									<span class="field__label">Move balance from</span>
+									<ChipGroup
+										label="Move balance from"
+										options={partnerOptions}
+										value={reconciliationFrom}
+										disabled={actionBusy}
+										onChange={(value) => (reconciliationFrom = value as PartnerKey)}
+									/>
+									<p class="hint">This balance will be added to {partnerName(reconciliationFrom === 'a' ? 'b' : 'a')}.</p>
+								</div>
+								<div class="field">
+									<span class="field__label">Amount to reconcile</span>
+									<label class="amount-field">
+										<span class="amount-field__sign" aria-hidden="true">₹</span>
+										<input bind:value={reconciliationAmount} inputmode="decimal" autocomplete="off" placeholder="0" aria-label="Amount to reconcile in rupees" required disabled={actionBusy} />
+									</label>
+								</div>
+								<label class="field">
+									<span class="field__label">Date</span>
+									<input class="input" type="date" bind:value={reconciliationDate} required disabled={actionBusy} />
+								</label>
+								<label class="field">
+									<span class="field__label">Reason</span>
+									<textarea class="textarea" bind:value={reconciliationNote} maxlength="1000" rows="3" placeholder="Why the existing balances need reconciling" required disabled={actionBusy}></textarea>
+								</label>
+								<button class="btn btn--outline btn--block" type="submit" disabled={actionBusy || !reconciliationAmount.trim() || !reconciliationNote.trim()}>
+									{actionBusy ? 'Saving…' : 'Save balance reconciliation'}
+								</button>
+							</form>
 						</section>
 
 						<section class="group">

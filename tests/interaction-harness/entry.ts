@@ -1,10 +1,10 @@
 import { mount, tick, unmount } from 'svelte';
 import PickerHarness from './PickerHarness.svelte';
 import WorkspaceHarness from './WorkspaceHarness.svelte';
-import { getCreatedExpenses, resetCreatedExpenses } from './workspace-services';
+import { getCreatedBalanceReconciliations, getCreatedExpenses, resetCreatedRecords } from './workspace-services';
 
 export function start(target: HTMLElement) {
-	resetCreatedExpenses();
+	resetCreatedRecords();
 	const app = mount(PickerHarness, { target });
 	const workspaceRoot = target.ownerDocument.createElement('div');
 	workspaceRoot.id = 'workspace-test';
@@ -15,6 +15,7 @@ export function start(target: HTMLElement) {
 		tick,
 		workspaceRoot,
 		getCreatedExpenses,
+		getCreatedBalanceReconciliations,
 		stop: () => {
 			unmount(workspaceApp);
 			unmount(app);

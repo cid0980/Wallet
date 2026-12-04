@@ -1,3 +1,4 @@
+import assert from 'node:assert/strict';
 import { after, before, beforeEach, test } from 'node:test';
 import { readFileSync } from 'node:fs';
 
@@ -831,4 +832,53 @@ test('accepts a payment batch linked to a project', async () => {
 	);
 	updateVaultForDelta(batch, aliceDb, 'mutation-project', delta);
 	await assertSucceeds(batch.commit());
+});
+
+test('members can append an immutable balance reconciliation without changing income or expense totals', async () => {
+	const aliceDb = memberDb(aliceEmail);
+	const reconciliation = doc(aliceDb, 'vaults', vaultId, 'balanceReconciliations', 'reconciliation-1');
+	const before = await getDoc(doc(aliceDb, 'vaults', vaultId));
+	const record = {
+		fromPartner: 'b',
+		toPartner: 'a',
+		amountPaise: 6_630_00,
+		occurredOn: '2026-11-30',
+		note: 'Cash-on-hand balance reconciliation; not income or expense.',
+		createdAt: serverTimestamp(),
+		createdBy: aliceEmail
+	};
+
+	await assertSucceeds(setDoc(reconciliation, record));
+	const saved = await getDoc(reconciliation);
+	const after = await getDoc(doc(aliceDb, 'vaults', vaultId));
+	await assertFails(getDoc(doc(nonMemberDb(eveEmail), 'vaults', vaultId, 'balanceReconciliations', 'reconciliation-1')));
+	assert.equal(saved.data().fromPartner, 'b');
+	assert.equal(saved.data().toPartner, 'a');
+	assert.equal(saved.data().amountPaise, 6_630_00);
+	assert.deepEqual(after.data().totals, before.data().totals);
+	await assertFails(updateDoc(reconciliation, { note: 'changed' }));
+	await assertFails(deleteDoc(reconciliation));
+});
+
+test('balance reconciliations reject nonmembers and invalid or forged details', async () => {
+	const aliceDb = memberDb(aliceEmail);
+	const eveDb = nonMemberDb(eveEmail);
+	const base = {
+		fromPartner: 'b',
+		toPartner: 'a',
+		amountPaise: 100_00,
+		occurredOn: '2026-11-30',
+		note: 'Reconcile cash held',
+		createdAt: serverTimestamp(),
+		createdBy: aliceEmail
+	};
+
+	await assertFails(setDoc(doc(eveDb, 'vaults', vaultId, 'balanceReconciliations', 'non-member'), base));
+	await assertFails(setDoc(doc(aliceDb, 'vaults', vaultId, 'balanceReconciliations', 'same-partner'), { ...base, toPartner: 'b' }));
+	await assertFails(setDoc(doc(aliceDb, 'vaults', vaultId, 'balanceReconciliations', 'zero'), { ...base, amountPaise: 0 }));
+	await assertFails(setDoc(doc(aliceDb, 'vaults', vaultId, 'balanceReconciliations', 'too-large'), { ...base, amountPaise: 9_000_000_000_000_001 }));
+	await assertFails(setDoc(doc(aliceDb, 'vaults', vaultId, 'balanceReconciliations', 'bad-date'), { ...base, occurredOn: '30-11-2026' }));
+	await assertFails(setDoc(doc(aliceDb, 'vaults', vaultId, 'balanceReconciliations', 'no-note'), { ...base, note: '' }));
+	await assertFails(setDoc(doc(aliceDb, 'vaults', vaultId, 'balanceReconciliations', 'forged-actor'), { ...base, createdBy: eveEmail }));
+	await assertFails(setDoc(doc(aliceDb, 'vaults', vaultId, 'balanceReconciliations', 'extra-field'), { ...base, fakeCashIn: 1 }));
 });

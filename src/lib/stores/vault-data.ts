@@ -2,6 +2,7 @@ import { writable } from 'svelte/store';
 
 import { subscribeToVaultData, vaultDataErrorMessage } from '$lib/services/vault-data';
 import type {
+	BalanceReconciliation,
 	ClientRecord,
 	ExpenseRecord,
 	PaymentRecord,
@@ -19,6 +20,7 @@ export interface VaultDataState {
 	payments: PaymentRecord[];
 	expenses: ExpenseRecord[];
 	mutations: VaultMutation[];
+	balanceReconciliations: BalanceReconciliation[];
 	fromCache: boolean;
 	pendingWrites: boolean;
 	error: string | null;
@@ -31,6 +33,7 @@ const initialState: VaultDataState = {
 	payments: [],
 	expenses: [],
 	mutations: [],
+	balanceReconciliations: [],
 	fromCache: false,
 	pendingWrites: false,
 	error: null
@@ -49,6 +52,7 @@ function updateFromSnapshot(snapshot: VaultDataSnapshot): void {
 		payments: snapshot.payments,
 		expenses: snapshot.expenses,
 		mutations: snapshot.mutations,
+		balanceReconciliations: snapshot.balanceReconciliations,
 		fromCache: snapshot.fromCache,
 		pendingWrites: snapshot.pendingWrites,
 		error: null

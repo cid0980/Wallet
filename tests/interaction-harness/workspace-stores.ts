@@ -8,6 +8,7 @@ export const vaultData = writable<VaultDataState>({
 	payments: [],
 	expenses: [],
 	mutations: [],
+	balanceReconciliations: [],
 	fromCache: false,
 	pendingWrites: false,
 	error: null

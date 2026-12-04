@@ -1,4 +1,5 @@
 import type {
+	BalanceReconciliationInput,
 	ClientInput,
 	ClientRecord,
 	ExpenseInput,
@@ -14,13 +15,19 @@ import type {
 import { vaultData } from './workspace-stores';
 
 const createdExpenses: ExpenseInput[] = [];
+const createdBalanceReconciliations: BalanceReconciliationInput[] = [];
 
-export function resetCreatedExpenses(): void {
+export function resetCreatedRecords(): void {
 	createdExpenses.length = 0;
+	createdBalanceReconciliations.length = 0;
 }
 
 export function getCreatedExpenses(): ExpenseInput[] {
 	return [...createdExpenses];
+}
+
+export function getCreatedBalanceReconciliations(): BalanceReconciliationInput[] {
+	return [...createdBalanceReconciliations];
 }
 
 export async function createExpense(_vault: VaultSummary, input: ExpenseInput, actorEmail: string): Promise<void> {
@@ -47,6 +54,26 @@ export async function createExpense(_vault: VaultSummary, input: ExpenseInput, a
 				lastMutationId: 'split-expense-mutation-test'
 			},
 			...state.expenses
+		]
+	}));
+}
+
+export async function createBalanceReconciliation(
+	_vaultId: string,
+	input: BalanceReconciliationInput,
+	actorEmail: string
+): Promise<void> {
+	createdBalanceReconciliations.push(input);
+	vaultData.update((state) => ({
+		...state,
+		balanceReconciliations: [
+			{
+				...input,
+				id: 'balance-reconciliation-test',
+				createdAt: new Date(),
+				createdBy: actorEmail
+			},
+			...state.balanceReconciliations
 		]
 	}));
 }

@@ -6,6 +6,8 @@
  * aggregate totals exactly the way the Firestore batches do.
  */
 import type {
+	BalanceReconciliation,
+	BalanceReconciliationInput,
 	ClientInput,
 	ClientRecord,
 	ExpenseInput,
@@ -273,6 +275,8 @@ const expenses: ExpenseRecord[] = [
 	}
 ];
 
+const balanceReconciliations: BalanceReconciliation[] = [];
+
 const mutations: VaultMutation[] = [
 	{
 		id: 'mutation-8',
@@ -329,7 +333,7 @@ const vault: VaultSummary = {
 	pendingWrites: false
 };
 
-export const state = { clients, projects, payments, expenses, mutations, vault };
+export const state = { clients, projects, payments, expenses, mutations, balanceReconciliations, vault };
 
 type Listener = () => void;
 const listeners = new Set<Listener>();
@@ -497,6 +501,20 @@ export function projectDelete(projectId: string): void {
 
 export function vaultTags(tags: string[]): void {
 	state.vault.tags = tags;
+	notify();
+}
+
+export function balanceReconciliationCreate(input: BalanceReconciliationInput, actor: string): void {
+	state.balanceReconciliations = [
+		{
+			...input,
+			id: nextId('balance-reconciliation'),
+			note: input.note.trim(),
+			createdAt: new Date(),
+			createdBy: actor
+		},
+		...state.balanceReconciliations
+	];
 	notify();
 }
 
