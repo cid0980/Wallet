@@ -1,4 +1,11 @@
 export type PartnerKey = 'a' | 'b';
+export type ExpensePartner = PartnerKey | 'both';
+
+/** Integer-paise contributions for an expense shared by both partners. */
+export interface PartnerShares {
+	a: number;
+	b: number;
+}
 
 /** Starter list of spending tags; the vault keeps its own editable copy. */
 export const defaultSpendingTags = [
@@ -130,7 +137,9 @@ export interface ExpenseRecord {
 	clientId: string | null;
 	clientName: string | null;
 	amountPaise: number;
-	partner: PartnerKey;
+	partner: ExpensePartner;
+	/** Present only when `partner` is `both`; shares add up to amountPaise. */
+	partnerShares?: PartnerShares;
 	tags: string[];
 	occurredOn: string;
 	note: string;
@@ -182,7 +191,9 @@ export interface ExpenseInput {
 	clientId: string | null;
 	clientName: string | null;
 	amountPaise: number;
-	partner: PartnerKey;
+	partner: ExpensePartner;
+	/** Required when `partner` is `both`; shares add up to amountPaise. */
+	partnerShares?: PartnerShares;
 	tags: string[];
 	occurredOn: string;
 	note: string;

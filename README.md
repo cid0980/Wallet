@@ -88,6 +88,7 @@ All stored money records and aggregate totals are non-negative integer counts of
 
 - The root Vault document holds aggregate totals.
 - Payments and expenses are linked to active clients where appropriate. A project's payment status (`Unpaid`, `Part paid`, `Fully paid`, or `Overpaid`) is derived from its currently linked payment records; the stored project `status` only records whether the work itself is done, so payment edits and deletions reconcile immediately.
+- An expense can be assigned to one partner or split between both. A split stores positive integer-paise shares for `a` and `b` that must add up to the expense total; legacy single-partner expenses remain valid.
 - Each payment or expense change atomically writes the changed record, an immutable mutation/audit document, and aggregate totals.
 - Security rules use Firestore `getAfter()` and `existsAfter()` checks so a record, its mutation, and the totals cannot be written separately.
 - Clients are archived rather than deleted so historical money records remain meaningful.
@@ -117,9 +118,9 @@ Run the included tests with:
 npm run test:rules
 ```
 
-The test suite covers initial Vault creation, verified/unverified/member/non-member boundaries, constrained member discovery, client and project access, valid payment batches, aggregate manipulation attempts, malformed deltas, payment edits/deletes, spending tags, payment tags (including legacy untagged payments and malformed tag lists), and immutable history.
+The test suite covers initial Vault creation, verified/unverified/member/non-member boundaries, constrained member discovery, client and project access, valid payment batches, aggregate manipulation attempts, malformed deltas, payment edits/deletes, split-expense create/edit/delete, partner conversion, and malformed shares, spending tags, payment tags (including legacy untagged payments and malformed tag lists), and immutable history.
 
-> **Migration/deployment order matters.** A GitHub push or Vercel deployment does **not** publish Firestore rules. Deploy the web app first, have both partners sign in and complete email verification, and only then publish this repository's `firestore.rules` in Firebase Console (or run `npm run firestore:rules:deploy` with an authorized Firebase CLI login). Publishing the verified-email rules before existing members verify will temporarily deny their Firestore access until they complete verification in the updated app.
+> **Migration/deployment order matters.** A GitHub push or Vercel deployment does **not** publish Firestore rules. The split-expense UI writes `partner: "both"` and `partnerShares`; the previously published rules will reject those expenses. Publish this repository's `firestore.rules` before deploying the new UI whenever both partners have already verified their email addresses. The updated rules remain compatible with existing single-partner records and writes. If a partner still needs to verify, deploy the web app first, have both partners finish verification, then publish the rules; until the rules are updated, split-expense saves will be denied. Use Firebase Console or `npm run firestore:rules:deploy` with an authorized Firebase CLI login.
 
 ## Tags: spending and income
 

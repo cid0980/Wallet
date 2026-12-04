@@ -32,6 +32,7 @@
 	import { resolvedTheme, setThemePref, themePref, type ThemePref } from '$lib/stores/theme';
 	import type {
 		ClientRecord,
+		ExpensePartner,
 		ExpenseRecord,
 		PartnerKey,
 		PaymentRecord,
@@ -47,7 +48,7 @@
 		todayDateKey,
 		yesterdayDateKey
 	} from '$lib/utils/dates';
-	import { formatPaise, formatPaiseInput, formatSignedPaise, netPaise, parseMoneyToPaise } from '$lib/utils/money';
+	import { formatPaise, formatPaiseInput, formatSignedPaise, isValidPaise, netPaise, parseMoneyToPaise } from '$lib/utils/money';
 	import {
 		paidByProject as sumPaidByProject,
 		paymentStateLabel,
@@ -147,7 +148,9 @@
 	let editingExpense: ExpenseRecord | null = null;
 	let expenseClientId = '';
 	let expenseAmount = '';
-	let expensePartner: PartnerKey = 'a';
+	let expenseShareA = '';
+	let expenseShareB = '';
+	let expensePartner: ExpensePartner = 'a';
 	let expenseTags: string[] = [];
 	let expenseDate = todayDateKey();
 	let expenseDateMode: DateMode = 'today';
@@ -185,6 +188,18 @@
 		{ key: 'a' as const, member: vault.members.a },
 		{ key: 'b' as const, member: vault.members.b }
 	];
+	$: partnerBalances = [
+		{
+			key: 'a' as const,
+			member: vault.members.a,
+			balancePaise: vault.totals.a.received - vault.totals.a.spent
+		},
+		{
+			key: 'b' as const,
+			member: vault.members.b,
+			balancePaise: vault.totals.b.received - vault.totals.b.spent
+		}
+	];
 	$: ownFirst = ownName.trim().split(/\s+/)[0] || 'there';
 	$: selectedPaymentClient = activeClients.find((client) => client.id === paymentClientId) ?? null;
 	$: selectedExpenseClient = activeClients.find((client) => client.id === expenseClientId) ?? null;
@@ -193,6 +208,15 @@
 		{ value: 'a', label: vault.members.a.name, initial: initial(vault.members.a.name) },
 		{ value: 'b', label: vault.members.b.name, initial: initial(vault.members.b.name) }
 	] satisfies ChipOption[];
+	$: expensePartnerOptions = [...partnerOptions, { value: 'both', label: 'Both' }] satisfies ChipOption[];
+	$: expenseShareAPaise = optionalAmountPaise(expenseShareA);
+	$: expenseShareBPaise = optionalAmountPaise(expenseShareB);
+	$: expenseSplitTotalPaise =
+		expenseShareAPaise === null || expenseShareBPaise === null
+			? null
+			: expenseShareAPaise + expenseShareBPaise;
+	$: expenseSplitTotalValid =
+		expenseSplitTotalPaise !== null && isValidPaise(expenseSplitTotalPaise);
 
 	$: vaultTagOptions = vault.tags.map((tag) => ({ value: tag, label: tag }));
 
@@ -269,7 +293,7 @@
 					expense.tags.join(' '),
 					expense.clientName,
 					expense.note,
-					partnerName(expense.partner),
+					expensePartnerLabel(expense),
 					formatPaise(expense.amountPaise)
 				)
 		),
@@ -316,6 +340,29 @@
 
 	function partnerName(partner: PartnerKey): string {
 		return partner === 'a' ? vault.members.a.name : vault.members.b.name;
+	}
+
+	function expensePartnerLabel(expense: Pick<ExpenseRecord, 'partner' | 'partnerShares'>): string {
+		if (expense.partner === 'both') {
+			const shares = expense.partnerShares;
+			return shares
+				? `${vault.members.a.name} (${formatPaise(shares.a)}) + ${vault.members.b.name} (${formatPaise(shares.b)})`
+				: 'Both';
+		}
+
+		return partnerName(expense.partner);
+	}
+
+	function optionalAmountPaise(rawValue: string): number | null {
+		if (!rawValue.trim()) {
+			return null;
+		}
+
+		try {
+			return parseMoneyToPaise(rawValue);
+		} catch {
+			return null;
+		}
 	}
 
 	function openPartnerEditor(partner: PartnerKey): void {
@@ -656,6 +703,8 @@
 		expenseClientId = expense?.clientId ?? '';
 		expenseAmount = expense ? formatPaiseInput(expense.amountPaise) : '';
 		expensePartner = expense?.partner ?? ownPartner;
+		expenseShareA = expense?.partner === 'both' ? formatPaiseInput(expense.partnerShares?.a ?? 0) : '';
+		expenseShareB = expense?.partner === 'both' ? formatPaiseInput(expense.partnerShares?.b ?? 0) : '';
 		expenseTags = expense?.tags?.length ? [...expense.tags] : [];
 		expenseDate = expense?.occurredOn ?? todayDateKey();
 		expenseDateMode = dateModeFor(expenseDate);
@@ -761,11 +810,24 @@
 	async function saveExpense(event: SubmitEvent): Promise<void> {
 		event.preventDefault();
 		await runAction(async () => {
+			const partnerShares =
+				expensePartner === 'both'
+					? { a: parseMoneyToPaise(expenseShareA), b: parseMoneyToPaise(expenseShareB) }
+					: undefined;
+			const amountPaise = partnerShares
+				? partnerShares.a + partnerShares.b
+				: parseMoneyToPaise(expenseAmount);
+
+			if (!isValidPaise(amountPaise) || amountPaise <= 0) {
+				throw new Error('The combined expense amount is too large for Tandem.');
+			}
+
 			const input = {
 				clientId: selectedExpenseClient?.id ?? null,
 				clientName: selectedExpenseClient?.name ?? null,
-				amountPaise: parseMoneyToPaise(expenseAmount),
+				amountPaise,
 				partner: expensePartner,
+				...(partnerShares ? { partnerShares } : {}),
 				tags: expenseTags,
 				occurredOn: expenseDate,
 				note: expenseNote
@@ -1146,7 +1208,7 @@
 				expense.occurredOn,
 				expense.tags.join(' · '),
 				expense.clientName ?? '',
-				partnerName(expense.partner),
+				expensePartnerLabel(expense),
 				csvAmount(expense.amountPaise),
 				expense.note
 			])
@@ -1218,11 +1280,25 @@
 					<div class="view__aside">
 
 			<section class="hero" class:hero--negative={balance < 0}>
-				<p class="hero__label">Available balance</p>
+				<p class="hero__label">Total balance</p>
 				<p class="hero__value num">{formatSignedPaise(balance)}</p>
 				<p class="hero__note">
 					{balance < 0 ? 'Below zero — expenses are above recorded payments' : 'Payments received minus expenses paid'}
 				</p>
+				<div class="hero__partners">
+					<p class="hero__partners-title" id="home-partner-balances-title">Individual balances</p>
+					<dl class="hero__partner-list" aria-labelledby="home-partner-balances-title">
+						{#each partnerBalances as entry (entry.key)}
+							<div>
+								<dt>
+									<span class="hero__partner-name">{entry.member.name}</span>
+									<span class="hero__partner-role">{entry.key === ownPartner ? 'You' : 'Partner'}</span>
+								</dt>
+								<dd class="num">{formatSignedPaise(entry.balancePaise)}</dd>
+							</div>
+						{/each}
+					</dl>
+				</div>
 				<div class="hero__meter" role="img" aria-label={`${formatPaise(vault.totals.earned)} received, ${formatPaise(vault.totals.spent)} spent`}>
 					<span class="hero__meter-in" style={`width: ${vault.totals.earned + vault.totals.spent ? vault.totals.earned / (vault.totals.earned + vault.totals.spent) * 100 : 50}%`}></span>
 					<span class="hero__meter-out" style={`width: ${vault.totals.earned + vault.totals.spent ? vault.totals.spent / (vault.totals.earned + vault.totals.spent) * 100 : 50}%`}></span>
@@ -1685,7 +1761,7 @@
 									{/each}
 								</div>
 								<p class="row__meta">
-									{formatRelativeDate(expense.occurredOn)} · paid by {partnerName(expense.partner)}{expense.clientName ? ` · ${expense.clientName}` : ''}
+									{formatRelativeDate(expense.occurredOn)} · paid by {expensePartnerLabel(expense)}{expense.clientName ? ` · ${expense.clientName}` : ''}
 								</p>
 								{#if expense.note}<p class="row__note">{expense.note}</p>{/if}
 							</div>
@@ -2066,6 +2142,7 @@
 						<div class="field">
 							<span class="field__label">Received by</span>
 							<ChipGroup label="Received by" options={partnerOptions} value={paymentPartner} disabled={actionBusy} onChange={(value) => (paymentPartner = value as PartnerKey)} />
+							<p class="hint">This adds the payment to {partnerName(paymentPartner)}'s balance.</p>
 						</div>
 
 						<div class="field">
@@ -2136,12 +2213,59 @@
 			{:else}
 				<form class="form" onsubmit={(event) => void saveExpense(event)}>
 					<div class="field">
-						<span class="field__label">Amount paid</span>
-						<label class="amount-field">
-							<span class="amount-field__sign" aria-hidden="true">₹</span>
-							<input bind:value={expenseAmount} inputmode="decimal" autocomplete="off" placeholder="0" aria-label="Amount paid in rupees" required disabled={actionBusy} />
-						</label>
+						<span class="field__label">Paid by</span>
+						<ChipGroup
+							label="Paid by"
+							options={expensePartnerOptions}
+							value={expensePartner}
+							disabled={actionBusy}
+							onChange={(value) => (expensePartner = value as ExpensePartner)}
+						/>
+						{#if expensePartner === 'both'}
+							<p class="hint">Enter each person's contribution below; the two amounts add up to the total.</p>
+						{:else}
+							<p class="hint">This expense reduces {partnerName(expensePartner)}'s balance.</p>
+						{/if}
 					</div>
+
+					{#if expensePartner === 'both'}
+						<div class="field">
+							<span class="field__label">Amount from {vault.members.a.name}</span>
+							<label class="amount-field">
+								<span class="amount-field__sign" aria-hidden="true">₹</span>
+								<input bind:value={expenseShareA} inputmode="decimal" autocomplete="off" placeholder="0" aria-label={`Amount from ${vault.members.a.name} in rupees`} required disabled={actionBusy} />
+							</label>
+						</div>
+
+						<div class="field">
+							<span class="field__label">Amount from {vault.members.b.name}</span>
+							<label class="amount-field">
+								<span class="amount-field__sign" aria-hidden="true">₹</span>
+								<input bind:value={expenseShareB} inputmode="decimal" autocomplete="off" placeholder="0" aria-label={`Amount from ${vault.members.b.name} in rupees`} required disabled={actionBusy} />
+							</label>
+						</div>
+
+						<div class="expense-split-total" class:expense-split-total--invalid={expenseSplitTotalPaise !== null && !expenseSplitTotalValid} role="status" aria-live="polite">
+							<span>Total expense</span>
+							<strong class="num">
+								{#if expenseSplitTotalPaise !== null && expenseSplitTotalValid}
+									{formatPaise(expenseSplitTotalPaise)}
+								{:else if expenseSplitTotalPaise === null}
+									Enter both valid amounts
+								{:else}
+									Combined amount is too large
+								{/if}
+							</strong>
+						</div>
+					{:else}
+						<div class="field">
+							<span class="field__label">Amount paid</span>
+							<label class="amount-field">
+								<span class="amount-field__sign" aria-hidden="true">₹</span>
+								<input bind:value={expenseAmount} inputmode="decimal" autocomplete="off" placeholder="0" aria-label="Amount paid in rupees" required disabled={actionBusy} />
+							</label>
+						</div>
+					{/if}
 
 					<div class="field">
 						<span class="field__label">What it was for</span>
@@ -2167,11 +2291,6 @@
 							<button class="btn btn--outline btn--sm" type="button" disabled={actionBusy || !newExpenseTag.trim()} onclick={() => addInlineTag('expenses')}>Add</button>
 						</div>
 						<p class="hint" role="status">{expenseTags.length} of {MAX_EXPENSE_TAGS} tags selected. {expenseTags.length === MAX_EXPENSE_TAGS ? 'Remove one to choose another.' : 'Type a new tag above to create it as you record.'}</p>
-					</div>
-
-					<div class="field">
-						<span class="field__label">Paid by</span>
-						<ChipGroup label="Paid by" options={partnerOptions} value={expensePartner} disabled={actionBusy} onChange={(value) => (expensePartner = value as PartnerKey)} />
 					</div>
 
 					{#if activeClients.length}

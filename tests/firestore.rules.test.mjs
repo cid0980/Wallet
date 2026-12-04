@@ -108,12 +108,13 @@ function paymentDelta(amountPaise, partner = 'a') {
 	};
 }
 
-function expenseFields(mutationId, amountPaise = 50_00, partner = 'b') {
+function expenseFields(mutationId, amountPaise = 50_00, partner = 'b', partnerShares = null) {
 	return {
 		clientId: null,
 		clientName: null,
 		amountPaise,
 		partner,
+		...(partnerShares ? { partnerShares } : {}),
 		tags: ['Software'],
 		occurredOn: '2026-10-13',
 		note: 'Subscription',
@@ -125,14 +126,16 @@ function expenseFields(mutationId, amountPaise = 50_00, partner = 'b') {
 	};
 }
 
-function expenseDelta(amountPaise, partner = 'b') {
+function expenseDelta(amountPaise, partner = 'b', partnerShares = null) {
+	const aSpent = partner === 'both' ? partnerShares?.a ?? 0 : partner === 'a' ? amountPaise : 0;
+	const bSpent = partner === 'both' ? partnerShares?.b ?? 0 : partner === 'b' ? amountPaise : 0;
 	return {
 		earned: 0,
 		spent: amountPaise,
 		aReceived: 0,
 		bReceived: 0,
-		aSpent: partner === 'a' ? amountPaise : 0,
-		bSpent: partner === 'b' ? amountPaise : 0
+		aSpent,
+		bSpent
 	};
 }
 
@@ -338,6 +341,175 @@ test('allows a valid three-document expense batch and updates the paying partner
 	if (!vault.exists() || vault.data().totals.spent !== 50_00 || vault.data().totals.b.spent !== 50_00) {
 		throw new Error('Expected expense batch to update shared and partner spending totals.');
 	}
+});
+
+test('allows a split expense and updates both partner totals', async () => {
+	const aliceDb = memberDb(aliceEmail);
+	const batch = writeBatch(aliceDb);
+	const shares = { a: 25_00, b: 25_00 };
+	const delta = expenseDelta(50_00, 'both', shares);
+	batch.set(
+		doc(aliceDb, 'vaults', vaultId, 'expenses', 'expense-split'),
+		expenseFields('expense-split-mutation', 50_00, 'both', shares)
+	);
+	batch.set(
+		doc(aliceDb, 'vaults', vaultId, 'mutations', 'expense-split-mutation'),
+		mutationFields('expense-split-mutation', 'expense-create', 'expense-split', delta)
+	);
+	updateVaultForDelta(batch, aliceDb, 'expense-split-mutation', delta);
+	await assertSucceeds(batch.commit());
+
+	const vault = await getDoc(doc(aliceDb, 'vaults', vaultId));
+	if (
+		!vault.exists() ||
+		vault.data().totals.spent !== 50_00 ||
+		vault.data().totals.a.spent !== 25_00 ||
+		vault.data().totals.b.spent !== 25_00
+	) {
+		throw new Error('Expected a split expense to update both partner spending totals.');
+	}
+});
+
+test('allows a split expense to be edited and deleted with matching shares', async () => {
+	const aliceDb = memberDb(aliceEmail);
+	const createBatch = writeBatch(aliceDb);
+	const initialShares = { a: 25_00, b: 25_00 };
+	const initialDelta = expenseDelta(50_00, 'both', initialShares);
+	createBatch.set(
+		doc(aliceDb, 'vaults', vaultId, 'expenses', 'expense-split'),
+		expenseFields('expense-split-mutation-1', 50_00, 'both', initialShares)
+	);
+	createBatch.set(
+		doc(aliceDb, 'vaults', vaultId, 'mutations', 'expense-split-mutation-1'),
+		mutationFields('expense-split-mutation-1', 'expense-create', 'expense-split', initialDelta)
+	);
+	updateVaultForDelta(createBatch, aliceDb, 'expense-split-mutation-1', initialDelta);
+	await assertSucceeds(createBatch.commit());
+
+	const updateBatch = writeBatch(aliceDb);
+	const updatedShares = { a: 30_00, b: 40_00 };
+	const updateDelta = {
+		earned: 0,
+		spent: 20_00,
+		aReceived: 0,
+		bReceived: 0,
+		aSpent: 5_00,
+		bSpent: 15_00
+	};
+	updateBatch.update(doc(aliceDb, 'vaults', vaultId, 'expenses', 'expense-split'), {
+		amountPaise: 70_00,
+		partner: 'both',
+		partnerShares: updatedShares,
+		updatedAt: serverTimestamp(),
+		updatedBy: aliceEmail,
+		lastMutationId: 'expense-split-mutation-2'
+	});
+	updateBatch.set(
+		doc(aliceDb, 'vaults', vaultId, 'mutations', 'expense-split-mutation-2'),
+		mutationFields('expense-split-mutation-2', 'expense-update', 'expense-split', updateDelta)
+	);
+	updateVaultForDelta(updateBatch, aliceDb, 'expense-split-mutation-2', updateDelta);
+	await assertSucceeds(updateBatch.commit());
+
+	const deleteBatch = writeBatch(aliceDb);
+	const deleteDelta = {
+		earned: 0,
+		spent: -70_00,
+		aReceived: 0,
+		bReceived: 0,
+		aSpent: -30_00,
+		bSpent: -40_00
+	};
+	deleteBatch.delete(doc(aliceDb, 'vaults', vaultId, 'expenses', 'expense-split'));
+	deleteBatch.set(
+		doc(aliceDb, 'vaults', vaultId, 'mutations', 'expense-split-mutation-3'),
+		mutationFields('expense-split-mutation-3', 'expense-delete', 'expense-split', deleteDelta)
+	);
+	updateVaultForDelta(deleteBatch, aliceDb, 'expense-split-mutation-3', deleteDelta);
+	await assertSucceeds(deleteBatch.commit());
+
+	const clearedVault = await getDoc(doc(aliceDb, 'vaults', vaultId));
+	if (
+		!clearedVault.exists() ||
+		clearedVault.data().totals.spent !== 0 ||
+		clearedVault.data().totals.a.spent !== 0 ||
+		clearedVault.data().totals.b.spent !== 0
+	) {
+		throw new Error('Expected deleting a split expense to reverse each partner share.');
+	}
+});
+
+test('clears split shares when converting an expense to one partner', async () => {
+	const aliceDb = memberDb(aliceEmail);
+	const batch = writeBatch(aliceDb);
+	const shares = { a: 20_00, b: 30_00 };
+	const createDelta = expenseDelta(50_00, 'both', shares);
+	batch.set(
+		doc(aliceDb, 'vaults', vaultId, 'expenses', 'expense-convert'),
+		expenseFields('expense-convert-mutation-1', 50_00, 'both', shares)
+	);
+	batch.set(
+		doc(aliceDb, 'vaults', vaultId, 'mutations', 'expense-convert-mutation-1'),
+		mutationFields('expense-convert-mutation-1', 'expense-create', 'expense-convert', createDelta)
+	);
+	updateVaultForDelta(batch, aliceDb, 'expense-convert-mutation-1', createDelta);
+	await assertSucceeds(batch.commit());
+
+	const updateBatch = writeBatch(aliceDb);
+	const updateDelta = {
+		earned: 0,
+		spent: 10_00,
+		aReceived: 0,
+		bReceived: 0,
+		aSpent: 40_00,
+		bSpent: -30_00
+	};
+	updateBatch.update(doc(aliceDb, 'vaults', vaultId, 'expenses', 'expense-convert'), {
+		amountPaise: 60_00,
+		partner: 'a',
+		partnerShares: deleteField(),
+		updatedAt: serverTimestamp(),
+		updatedBy: aliceEmail,
+		lastMutationId: 'expense-convert-mutation-2'
+	});
+	updateBatch.set(
+		doc(aliceDb, 'vaults', vaultId, 'mutations', 'expense-convert-mutation-2'),
+		mutationFields('expense-convert-mutation-2', 'expense-update', 'expense-convert', updateDelta)
+	);
+	updateVaultForDelta(updateBatch, aliceDb, 'expense-convert-mutation-2', updateDelta);
+	await assertSucceeds(updateBatch.commit());
+
+	const expense = await getDoc(doc(aliceDb, 'vaults', vaultId, 'expenses', 'expense-convert'));
+	const vault = await getDoc(doc(aliceDb, 'vaults', vaultId));
+	if (
+		!expense.exists() ||
+		expense.data().partner !== 'a' ||
+		'partnerShares' in expense.data() ||
+		!vault.exists() ||
+		vault.data().totals.spent !== 60_00 ||
+		vault.data().totals.a.spent !== 60_00 ||
+		vault.data().totals.b.spent !== 0
+	) {
+		throw new Error('Expected partner conversion to clear shares and reattribute aggregate spending.');
+	}
+});
+
+test('denies split expense shares that do not add up to the total', async () => {
+	const aliceDb = memberDb(aliceEmail);
+	const batch = writeBatch(aliceDb);
+	const mismatchedShares = { a: 20_00, b: 20_00 };
+	const delta = expenseDelta(50_00, 'both', mismatchedShares);
+	batch.set(
+		doc(aliceDb, 'vaults', vaultId, 'expenses', 'expense-bad-split'),
+		expenseFields('expense-bad-split-mutation', 50_00, 'both', mismatchedShares)
+	);
+	batch.set(
+		doc(aliceDb, 'vaults', vaultId, 'mutations', 'expense-bad-split-mutation'),
+		mutationFields('expense-bad-split-mutation', 'expense-create', 'expense-bad-split', delta)
+	);
+	updateVaultForDelta(batch, aliceDb, 'expense-bad-split-mutation', delta);
+
+	await assertFails(batch.commit());
 });
 
 test('denies direct ledger or aggregate manipulation', async () => {

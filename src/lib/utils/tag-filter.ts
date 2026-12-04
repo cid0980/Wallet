@@ -5,14 +5,16 @@
  * filter shows can be unit-tested directly: which tags exist to tap, which
  * records belong to a tapped tag, and what the summary card adds up.
  */
-import type { PartnerKey } from '$lib/types/vault';
+import type { ExpensePartner, PartnerShares } from '$lib/types/vault';
 
 export interface TaggedRecord {
 	tags: string[];
 	/** `YYYY-MM-DD`; compared as a string, which sorts correctly for this form. */
 	occurredOn: string;
 	amountPaise: number;
-	partner: PartnerKey;
+	partner: ExpensePartner;
+	/** Present for split expenses; the shares add up to `amountPaise`. */
+	partnerShares?: PartnerShares;
 }
 
 export type RangePreset = 'month' | 'last30' | 'fy' | 'all' | 'custom';
@@ -152,7 +154,13 @@ export function summarizeRecords(records: TaggedRecord[]): TagSummary {
 	for (const record of records) {
 		summary.totalPaise += record.amountPaise;
 		summary.count += 1;
-		summary[record.partner === 'a' ? 'aPaise' : 'bPaise'] += record.amountPaise;
+
+		if (record.partner === 'both' && record.partnerShares) {
+			summary.aPaise += record.partnerShares.a;
+			summary.bPaise += record.partnerShares.b;
+		} else {
+			summary[record.partner === 'b' ? 'bPaise' : 'aPaise'] += record.amountPaise;
+		}
 	}
 
 	return summary;

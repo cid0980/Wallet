@@ -23,10 +23,12 @@ import type {
 	ClientInput,
 	ClientRecord,
 	ExpenseInput,
+	ExpensePartner,
 	ExpenseRecord,
 	MutationDelta,
 	MutationKind,
 	PartnerKey,
+	PartnerShares,
 	PaymentInput,
 	PaymentRecord,
 	ProjectInput,
@@ -63,6 +65,27 @@ function asDate(value: unknown): Date | null {
 
 function asPartner(value: unknown): PartnerKey {
 	return value === 'b' ? 'b' : 'a';
+}
+
+function asExpensePartner(value: unknown): ExpensePartner {
+	return value === 'both' ? 'both' : asPartner(value);
+}
+
+function asPartnerShares(value: unknown, totalPaise: number): PartnerShares | undefined {
+	if (value === null || typeof value !== 'object' || Array.isArray(value)) {
+		return undefined;
+	}
+
+	const shares = value as Record<string, unknown>;
+	if (!isValidPaise(shares.a) || !isValidPaise(shares.b) || shares.a <= 0 || shares.b <= 0) {
+		return undefined;
+	}
+
+	if (BigInt(shares.a) + BigInt(shares.b) !== BigInt(totalPaise)) {
+		return undefined;
+	}
+
+	return { a: shares.a, b: shares.b };
 }
 
 function asTags(value: unknown, maximum = MAX_EXPENSE_TAGS): string[] {
@@ -127,6 +150,14 @@ function assertPartner(value: PartnerKey): PartnerKey {
 	}
 
 	return value;
+}
+
+function assertExpensePartner(value: ExpensePartner): ExpensePartner {
+	if (value === 'both') {
+		return value;
+	}
+
+	return assertPartner(value);
 }
 
 function assertPositivePaise(value: number): number {
@@ -219,16 +250,37 @@ function paymentDelta(before: PaymentRecord | null, after: PaymentInput | null):
 	return delta;
 }
 
+type ExpenseAllocation = {
+	amountPaise: number;
+	partner: ExpensePartner;
+	partnerShares?: PartnerShares;
+};
+
+function expenseShares(expense: ExpenseAllocation | null): PartnerShares {
+	if (!expense) {
+		return { a: 0, b: 0 };
+	}
+
+	if (expense.partner === 'both') {
+		return expense.partnerShares ?? { a: 0, b: 0 };
+	}
+
+	return {
+		a: expense.partner === 'a' ? expense.amountPaise : 0,
+		b: expense.partner === 'b' ? expense.amountPaise : 0
+	};
+}
+
 function expenseDelta(before: ExpenseRecord | null, after: ExpenseInput | null): MutationDelta {
 	const delta = emptyDelta();
 	const previousAmount = before?.amountPaise ?? 0;
 	const nextAmount = after?.amountPaise ?? 0;
-	const previousPartner = before?.partner;
-	const nextPartner = after?.partner;
+	const previousShares = expenseShares(before);
+	const nextShares = expenseShares(after);
 
 	delta.spent = nextAmount - previousAmount;
-	delta.aSpent = (nextPartner === 'a' ? nextAmount : 0) - (previousPartner === 'a' ? previousAmount : 0);
-	delta.bSpent = (nextPartner === 'b' ? nextAmount : 0) - (previousPartner === 'b' ? previousAmount : 0);
+	delta.aSpent = nextShares.a - previousShares.a;
+	delta.bSpent = nextShares.b - previousShares.b;
 	return delta;
 }
 
@@ -264,12 +316,25 @@ function cleanPaymentInput(input: PaymentInput): PaymentInput {
 function cleanExpenseInput(input: ExpenseInput): ExpenseInput {
 	const clientId = input.clientId ? cleanText(input.clientId, 160) : null;
 	const clientName = input.clientName ? cleanText(input.clientName, MAX_NAME_LENGTH) : null;
+	const amountPaise = assertPositivePaise(input.amountPaise);
+	const partner = assertExpensePartner(input.partner);
+	let partnerShares: PartnerShares | undefined;
+
+	if (partner === 'both') {
+		const a = assertPositivePaise(input.partnerShares?.a ?? 0);
+		const b = assertPositivePaise(input.partnerShares?.b ?? 0);
+		if (BigInt(a) + BigInt(b) !== BigInt(amountPaise)) {
+			throw new Error('Both partners’ amounts must add up to the total expense.');
+		}
+		partnerShares = { a, b };
+	}
 
 	return {
 		clientId: clientId || null,
 		clientName: clientId && clientName ? clientName : null,
-		amountPaise: assertPositivePaise(input.amountPaise),
-		partner: assertPartner(input.partner),
+		amountPaise,
+		partner,
+		...(partnerShares ? { partnerShares } : {}),
 		tags: cleanTags(input.tags, 'tag', MAX_EXPENSE_TAGS),
 		occurredOn: assertDate(input.occurredOn),
 		note: assertText(input.note, 'a note')
@@ -455,6 +520,9 @@ export function toPaymentRecord(snapshot: QueryDocumentSnapshot<DocumentData>): 
 export function toExpenseRecord(snapshot: QueryDocumentSnapshot<DocumentData>): ExpenseRecord {
 	const data = snapshot.data();
 	const tags = asTags(data.tags);
+	const amountPaise = asPaise(data.amountPaise);
+	const partner = asExpensePartner(data.partner);
+	const partnerShares = partner === 'both' ? asPartnerShares(data.partnerShares, amountPaise) : undefined;
 	// Records saved before spending tags carried one fixed category.
 	const legacyTags = tags.length ? tags : asString(data.category) ? [asString(data.category)] : ['Other'];
 
@@ -462,8 +530,9 @@ export function toExpenseRecord(snapshot: QueryDocumentSnapshot<DocumentData>): 
 		id: snapshot.id,
 		clientId: typeof data.clientId === 'string' ? data.clientId : null,
 		clientName: typeof data.clientName === 'string' ? data.clientName : null,
-		amountPaise: asPaise(data.amountPaise),
-		partner: asPartner(data.partner),
+		amountPaise,
+		partner,
+		...(partnerShares ? { partnerShares } : {}),
 		tags: legacyTags,
 		occurredOn: asString(data.occurredOn),
 		note: asString(data.note),
@@ -879,6 +948,7 @@ export async function updateExpense(
 
 	batch.update(expenseRef, {
 		...clean,
+		partnerShares: clean.partnerShares ?? deleteField(),
 		// Records saved before spending tags carried one fixed category field.
 		category: deleteField(),
 		updatedAt: serverTimestamp(),

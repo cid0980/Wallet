@@ -215,7 +215,8 @@ const expenses: ExpenseRecord[] = [
 		clientId: null,
 		clientName: null,
 		amountPaise: 423_900,
-		partner: 'a' as PartnerKey,
+		partner: 'both',
+		partnerShares: { a: 211_950, b: 211_950 },
 		tags: ['Software'],
 		occurredOn: dateKey(12),
 		note: 'Adobe CC — both seats',
@@ -358,7 +359,12 @@ export function rebuildTotals(): void {
 
 	for (const expense of state.expenses) {
 		totals.spent += expense.amountPaise;
-		totals[expense.partner].spent += expense.amountPaise;
+		if (expense.partner === 'both' && expense.partnerShares) {
+			totals.a.spent += expense.partnerShares.a;
+			totals.b.spent += expense.partnerShares.b;
+		} else if (expense.partner === 'a' || expense.partner === 'b') {
+			totals[expense.partner].spent += expense.amountPaise;
+		}
 	}
 
 	state.vault.totals = totals;
@@ -580,6 +586,7 @@ export function expenseCreate(input: ExpenseInput, actor: string): void {
 			clientName: input.clientName,
 			amountPaise: input.amountPaise,
 			partner: input.partner,
+			...(input.partnerShares ? { partnerShares: { ...input.partnerShares } } : {}),
 			tags: input.tags,
 			occurredOn: input.occurredOn,
 			note: input.note.trim(),
@@ -601,23 +608,24 @@ export function expenseUpdate(expense: ExpenseRecord, input: ExpenseInput, actor
 		`Edited expense · ${input.tags.join(', ') || 'Untagged'}`,
 		actor
 	);
-	state.expenses = state.expenses.map((row) =>
-		row.id === expense.id
-			? {
-					...row,
-					clientId: input.clientId,
-					clientName: input.clientName,
-					amountPaise: input.amountPaise,
-					partner: input.partner,
-					tags: input.tags,
-					occurredOn: input.occurredOn,
-					note: input.note.trim(),
-					updatedAt: new Date(),
-					updatedBy: actor,
-					lastMutationId
-				}
-			: row
-	);
+	state.expenses = state.expenses.map((row) => {
+		if (row.id !== expense.id) return row;
+		const { partnerShares: _oldPartnerShares, ...preserved } = row;
+		return {
+			...preserved,
+			clientId: input.clientId,
+			clientName: input.clientName,
+			amountPaise: input.amountPaise,
+			partner: input.partner,
+			...(input.partnerShares ? { partnerShares: { ...input.partnerShares } } : {}),
+			tags: input.tags,
+			occurredOn: input.occurredOn,
+			note: input.note.trim(),
+			updatedAt: new Date(),
+			updatedBy: actor,
+			lastMutationId
+		};
+	});
 	notify();
 }
 

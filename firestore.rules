@@ -164,6 +164,13 @@ service cloud.firestore {
         && (data.partner == 'a' || data.partner == 'b');
     }
 
+    function hasValidExpenseMoneyCore(data) {
+      return data is map
+        && data.amountPaise is int
+        && data.amountPaise > 0
+        && (data.partner == 'a' || data.partner == 'b' || data.partner == 'both');
+    }
+
     function isValidClient(client) {
       return client is map
         && client.keys().hasAll([
@@ -215,6 +222,29 @@ service cloud.firestore {
         && isValidNonEmptyText(payment.lastMutationId, 160);
     }
 
+    function isValidPartnerShares(shares, totalPaise) {
+      return shares is map
+        && shares.keys().hasAll(['a', 'b'])
+        && shares.keys().hasOnly(['a', 'b'])
+        && shares.a is int
+        && shares.a > 0
+        && shares.b is int
+        && shares.b > 0
+        && shares.a + shares.b == totalPaise;
+    }
+
+    function expenseASharePaise(expense) {
+      return expense.partner == 'both'
+        ? expense.partnerShares.a
+        : (expense.partner == 'a' ? expense.amountPaise : 0);
+    }
+
+    function expenseBSharePaise(expense) {
+      return expense.partner == 'both'
+        ? expense.partnerShares.b
+        : (expense.partner == 'b' ? expense.amountPaise : 0);
+    }
+
     function isValidExpense(expense) {
       return expense is map
         && expense.keys().hasAll([
@@ -222,14 +252,20 @@ service cloud.firestore {
           'createdAt', 'updatedAt', 'createdBy', 'updatedBy', 'lastMutationId'
         ])
         && expense.keys().hasOnly([
-          'clientId', 'clientName', 'amountPaise', 'partner', 'tags', 'occurredOn', 'note',
+          'clientId', 'clientName', 'amountPaise', 'partner', 'partnerShares', 'tags', 'occurredOn', 'note',
           'createdAt', 'updatedAt', 'createdBy', 'updatedBy', 'lastMutationId'
         ])
         && (expense.clientId == null || isValidNonEmptyText(expense.clientId, 160))
         && (expense.clientName == null || isValidNonEmptyText(expense.clientName, 120))
         && expense.amountPaise is int
         && expense.amountPaise > 0
-        && (expense.partner == 'a' || expense.partner == 'b')
+        && (
+          (expense.partner == 'a' || expense.partner == 'b')
+            ? !('partnerShares' in expense)
+            : (expense.partner == 'both'
+              && ('partnerShares' in expense)
+              && isValidPartnerShares(expense.partnerShares, expense.amountPaise))
+        )
         && isValidExpenseTags(expense.tags)
         && isValidDateKey(expense.occurredOn)
         && isValidText(expense.note, 1000)
@@ -325,8 +361,8 @@ service cloud.firestore {
         && delta.spent == expense.amountPaise
         && delta.aReceived == 0
         && delta.bReceived == 0
-        && delta.aSpent == (expense.partner == 'a' ? expense.amountPaise : 0)
-        && delta.bSpent == (expense.partner == 'b' ? expense.amountPaise : 0);
+        && delta.aSpent == expenseASharePaise(expense)
+        && delta.bSpent == expenseBSharePaise(expense);
     }
 
     function expenseUpdateDeltaMatches(before, after, delta) {
@@ -334,12 +370,8 @@ service cloud.firestore {
         && delta.spent == after.amountPaise - before.amountPaise
         && delta.aReceived == 0
         && delta.bReceived == 0
-        && delta.aSpent ==
-          (after.partner == 'a' ? after.amountPaise : 0) -
-          (before.partner == 'a' ? before.amountPaise : 0)
-        && delta.bSpent ==
-          (after.partner == 'b' ? after.amountPaise : 0) -
-          (before.partner == 'b' ? before.amountPaise : 0);
+        && delta.aSpent == expenseASharePaise(after) - expenseASharePaise(before)
+        && delta.bSpent == expenseBSharePaise(after) - expenseBSharePaise(before);
     }
 
     function expenseDeleteDeltaMatches(expense, delta) {
@@ -347,8 +379,8 @@ service cloud.firestore {
         && delta.spent == 0 - expense.amountPaise
         && delta.aReceived == 0
         && delta.bReceived == 0
-        && delta.aSpent == (expense.partner == 'a' ? 0 - expense.amountPaise : 0)
-        && delta.bSpent == (expense.partner == 'b' ? 0 - expense.amountPaise : 0);
+        && delta.aSpent == 0 - expenseASharePaise(expense)
+        && delta.bSpent == 0 - expenseBSharePaise(expense);
     }
 
     function activeClientMatchesPayment(vaultId, payment) {
@@ -438,7 +470,7 @@ service cloud.firestore {
           mutation.recordType == 'expense'
           && exists(/databases/$(database)/documents/vaults/$(vaultId)/expenses/$(mutation.recordId))
           && existsAfter(/databases/$(database)/documents/vaults/$(vaultId)/expenses/$(mutation.recordId))
-          && hasValidMoneyCore(get(/databases/$(database)/documents/vaults/$(vaultId)/expenses/$(mutation.recordId)).data)
+          && hasValidExpenseMoneyCore(get(/databases/$(database)/documents/vaults/$(vaultId)/expenses/$(mutation.recordId)).data)
           && isValidExpense(getAfter(/databases/$(database)/documents/vaults/$(vaultId)/expenses/$(mutation.recordId)).data)
           && getAfter(/databases/$(database)/documents/vaults/$(vaultId)/expenses/$(mutation.recordId)).data.lastMutationId == mutation.id
           && getAfter(/databases/$(database)/documents/vaults/$(vaultId)/expenses/$(mutation.recordId)).data != get(/databases/$(database)/documents/vaults/$(vaultId)/expenses/$(mutation.recordId)).data
@@ -453,7 +485,7 @@ service cloud.firestore {
           && mutation.recordType == 'expense'
           && exists(/databases/$(database)/documents/vaults/$(vaultId)/expenses/$(mutation.recordId))
           && !existsAfter(/databases/$(database)/documents/vaults/$(vaultId)/expenses/$(mutation.recordId))
-          && hasValidMoneyCore(get(/databases/$(database)/documents/vaults/$(vaultId)/expenses/$(mutation.recordId)).data)
+          && hasValidExpenseMoneyCore(get(/databases/$(database)/documents/vaults/$(vaultId)/expenses/$(mutation.recordId)).data)
           && expenseDeleteDeltaMatches(
             get(/databases/$(database)/documents/vaults/$(vaultId)/expenses/$(mutation.recordId)).data,
             mutation.delta

@@ -52,6 +52,8 @@ type Scenario = {
 	data: unknown;
 	/** Text that must appear in the rendered page. */
 	expect?: string;
+	/** Every text fragment that must appear in the rendered page. */
+	expectAll?: string[];
 	/** Semantic markup must survive the refactor, not just the visible text. */
 	expectMarkup?: string[];
 };
@@ -178,8 +180,23 @@ const scenarios: Scenario[] = [
 	{ name: 'session error', auth: { status: 'signed-in', user, email: user.email, error: null }, session: { status: 'error', error: 'denied' }, data: { status: 'idle' }, expect: 'We could not open your vault' },
 	{ name: 'records loading', auth: { status: 'signed-in', user, email: user.email, error: null }, session: { status: 'ready', vault }, data: { status: 'loading' }, expect: 'Loading your shared records', expectMarkup: ['aria-busy="true"', 'class="skeleton-row"'] },
 	{ name: 'records error', auth: { status: 'signed-in', user, email: user.email, error: null }, session: { status: 'ready', vault }, data: { status: 'error', error: 'denied' }, expect: 'We could not load your records' },
-	{ name: 'workspace', auth: { status: 'signed-in', user, email: user.email, error: null }, session: { status: 'ready', vault }, data: readyData, expect: 'Available balance' },
-	{ name: 'workspace with records', auth: { status: 'signed-in', user, email: user.email, error: null }, session: { status: 'ready', vault: busyVault }, data: busyData, expect: 'Latest changes', expectMarkup: ['class="skip-link"', 'id="vault-main"', 'aria-label="App sections"', 'role="progressbar"'] },
+	{ name: 'workspace', auth: { status: 'signed-in', user, email: user.email, error: null }, session: { status: 'ready', vault }, data: readyData, expect: 'Total balance' },
+	{
+		name: 'workspace with records and individual balances',
+		auth: { status: 'signed-in', user, email: user.email, error: null },
+		session: { status: 'ready', vault: busyVault },
+		data: busyData,
+		expect: 'Individual balances',
+		expectAll: ['₹12,500', '₹15,000', '-₹2,500'],
+		expectMarkup: [
+			'class="skip-link"',
+			'id="vault-main"',
+			'aria-label="App sections"',
+			'role="progressbar"',
+			'aria-labelledby="home-partner-balances-title"'
+		]
+	},
+
 	{ name: 'empty workspace invites the first payment', auth: { status: 'signed-in', user, email: user.email, error: null }, session: { status: 'ready', vault }, data: readyData, expect: 'Nothing recorded yet' },
 	{ name: 'offline workspace says so', auth: { status: 'signed-in', user, email: user.email, error: null }, session: { status: 'ready', vault: { ...busyVault, fromCache: true } }, data: { ...busyData, fromCache: true }, expect: 'Offline' },
 	{ name: 'no clients yet', auth: { status: 'signed-in', user, email: user.email, error: null }, session: { status: 'ready', vault }, data: { ...busyData, clients: [], payments: [], mutations: [] }, expect: 'Latest changes' },
@@ -275,6 +292,13 @@ for (const scenario of scenarios) {
 			const missing = scenario.expectMarkup.filter((fragment) => !body.includes(fragment));
 			failures.push(`${scenario.name}: missing semantic markup ${missing.join(', ')}`);
 			lines.push(`A11Y !! | ${scenario.name} | ${missing.join(', ')}`);
+			continue;
+		}
+
+		const missingText = scenario.expectAll?.filter((fragment) => !text.includes(fragment)) ?? [];
+		if (missingText.length > 0) {
+			failures.push(`${scenario.name}: missing expected text ${missingText.join(', ')}`);
+			lines.push(`WRONG !! | ${scenario.name} | ${missingText.join(', ')}`);
 			continue;
 		}
 

@@ -110,6 +110,17 @@ test('the summary totals the filtered rows and splits them by partner', () => {
 	assert.deepEqual(summary, { totalPaise: 400, count: 3, aPaise: 150, bPaise: 250 });
 });
 
+test('a split expense is apportioned to each partner in the summary', () => {
+	const summary = summarizeRecords([
+		{
+			...record(['Office'], '2026-11-04', 500_000, 'both'),
+			partnerShares: { a: 250_000, b: 250_000 }
+		}
+	]);
+
+	assert.deepEqual(summary, { totalPaise: 500_000, count: 1, aPaise: 250_000, bPaise: 250_000 });
+});
+
 test('an empty selection summarises to zero rather than throwing', () => {
 	assert.deepEqual(summarizeRecords([]), { totalPaise: 0, count: 0, aPaise: 0, bPaise: 0 });
 });
